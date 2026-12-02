@@ -954,7 +954,7 @@ db::transaction(async |_| {
 
 Locking queries always run against the primary writer connection. SQLite does not support row-level locks, but because it permits only one writer at a time, you can safely retry contested transactions with [`db::transaction_with_attempts`](database.md#retrying-concurrency-failures).
 
-Aggregates lock the rows they read as well, such as the orders a `lock_for_update().sum("total")` adds up. PostgreSQL doesn't allow a lock beside an aggregate, so Laravel reads the rows from a locked derived table. PostgreSQL can't lock distinct, grouped, or `having` rows at all, so those aggregates run without the lock on every database.
+Aggregates such as `count`, `sum`, and `max` also lock the rows they read, including on PostgreSQL.
 
 By default, a locking query waits until conflicting locks are released. Call `skip_locked()` to omit rows locked by other transactions, which is useful when multiple workers claim jobs from a shared table, or call `no_wait()` to fail immediately when a row is locked. On MySQL, both methods require MySQL 8.0 or later; on MariaDB, `skip_locked` requires MariaDB 10.6 or later:
 
