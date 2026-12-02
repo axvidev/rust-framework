@@ -108,7 +108,57 @@ async fn upserts_read_the_tables_alias(app: Application) -> laravel::Result<()> 
     .await
 }
 
+/// PostgreSQL rejects a lock beside an aggregate, so a locked aggregate reads its rows from a
+/// locked derived table: the lock holds the rows it counts until the transaction ends.
+async fn a_locked_aggregate_locks_the_rows_it_reads(app: Application) -> laravel::Result<()> {
+    use std::sync::{Arc, Mutex};
+
+    app.scope(async || {
+        orders().await?;
+        let driver = db::default_connection()?.driver();
+        let statements = Arc::new(Mutex::new(Vec::new()));
+        db::listen({
+            let statements = Arc::clone(&statements);
+            move |query| statements.lock().unwrap().push(query.sql.clone())
+        });
+
+        let paid = || db::table("orders").filter(col("status").eq("paid"));
+        db::transaction(async |_| {
+            assert_eq!(paid().lock_for_update().count().await?, 3);
+            assert_eq!(paid().lock_for_update().max::<i64>("customer_id").await?, Some(1));
+            assert_eq!(paid().shared_lock().sum::<i64>("customer_id").await?, Some(2));
+
+            if driver != db::Driver::Sqlite {
+                // Another connection can't lock the rows the aggregate locked.
+                let other = db::default_connection()?.outside_transaction();
+                let taken = other
+                    .table("orders")
+                    .filter(col("status").eq("paid"))
+                    .lock_for_update()
+                    .no_wait()
+                    .count()
+                    .await;
+                assert!(taken.is_err(), "the locked rows can't be locked again: {taken:?}");
+            }
+            Ok(())
+        })
+        .await?;
+
+        let statements = statements.lock().unwrap().clone();
+        let aggregates: Vec<&String> = statements.iter().filter(|sql| sql.contains("aggregate")).collect();
+        assert_eq!(aggregates.len(), 3, "{statements:#?}");
+        let locks =
+            |sql: &str| sql.contains("for update") || sql.contains("for share") || sql.contains("lock in share mode");
+        for sql in aggregates {
+            assert_eq!(locks(sql), driver != db::Driver::Sqlite, "{sql}");
+        }
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     a_locked_aggregate_counts_grouped_and_distinct_rows => "laravel_writes_locked_aggregate",
     upserts_read_the_tables_alias => "laravel_writes_upsert_alias",
+    a_locked_aggregate_locks_the_rows_it_reads => "laravel_writes_locked_aggregate_rows",
 }
