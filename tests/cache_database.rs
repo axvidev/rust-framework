@@ -167,6 +167,22 @@ async fn store_contract(app: &Application) -> laravel::Result<()> {
     );
     cache.lock("shared", MINUTE).force_release().await?;
 
+    // A name longer than the lock table's key column is never taken under a shorter name, which
+    // another lock could share and its owner couldn't release.
+    let long = "x".repeat(300);
+    let (first, second) = (
+        cache.lock(&format!("{long}:a"), MINUTE),
+        cache.lock(&format!("{long}:b"), MINUTE),
+    );
+    if first.acquire().await.unwrap_or(false) {
+        assert!(
+            second.acquire().await?,
+            "locks of different names don't exclude each other"
+        );
+        assert!(first.release().await?, "the owner releases the lock it took");
+        assert!(second.release().await?);
+    }
+
     prune_contract(app, &cache).await?;
     app.travel_back();
     Ok(())

@@ -328,9 +328,17 @@ impl Store for DatabaseStore {
         self.prune_when_due();
         let locks = self.locks()?;
         let expiration = self.lock_expiration(ttl)?;
-        let inserted = locks
-            .insert_or_ignore(values! { key: name, owner: owner, expiration: expiration })
-            .await?;
+        let row = values! { key: name, owner: owner, expiration: expiration };
+        // MySQL's `INSERT IGNORE` also ignores a name too long for the key column, inserting it
+        // cut short, so there a plain insert fails on a held lock instead.
+        let inserted = match self.lock_connection()?.driver() {
+            Driver::MySql | Driver::MariaDb => match locks.insert(row).await {
+                Ok(inserted) => inserted,
+                Err(error) if crate::db::is_unique_violation(&error) => 0,
+                Err(error) => return Err(error),
+            },
+            _ => locks.insert_or_ignore(row).await?,
+        };
 
         let acquired = inserted > 0
             || locks
