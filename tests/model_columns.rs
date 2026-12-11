@@ -1034,7 +1034,7 @@ async fn fill_structs_fill_json_columns_with_the_values_they_wrap() -> laravel::
         notes: Option<db::Json<Vec<String>>>,
     }
 
-    // A form sends lists and maps as `Vec` and `BTreeMap`, which `each(..)` validates.
+    // A form sends lists and maps as `Vec` and `BTreeMap`, which `each(..)` validates...
     #[laravel::input(fills = Kit)]
     #[validate(anyone)]
     struct StoreKit {
@@ -1069,26 +1069,46 @@ async fn fill_structs_fill_json_columns_with_the_values_they_wrap() -> laravel::
         assert_eq!(kit.specs.0.get("colour").map(String::as_str), Some("red"));
         assert_eq!(kit.notes, Some(db::Json(vec!["dry".to_owned()])));
 
-        // Read back as stored.
-        let kit = Kit::find(kit.id).await?.expect("the kit");
+        // Read back as stored...
+        let mut kit = Kit::find(kit.id).await?.expect("the kit");
         assert_eq!(kit.tags.0, ["rope", "knot"]);
 
-        // A setter takes the wrapped value, and an `Option` of it clears a nullable column.
-        let mut kit = kit;
+        // Setters accept plain values, references, and `Option`s of either...
         kit.update()
             .tags(vec!["chain".to_owned()])
-            .notes(None::<Vec<String>>)
+            .notes(vec!["wet".to_owned()])
             .await?;
-        let kit = Kit::find(kit.id).await?.expect("the kit");
         assert_eq!(kit.tags.0, ["chain"]);
+        assert_eq!(kit.notes, Some(db::Json(vec!["wet".to_owned()])));
+
+        let borrowed_tags = vec!["belay".to_owned()];
+        let borrowed_notes = Some(vec!["checked".to_owned()]);
+        kit.update().tags(&borrowed_tags).notes(&borrowed_tags).await?;
+        assert_eq!(kit.tags.0, ["belay"]);
+        assert_eq!(kit.notes, Some(db::Json(vec!["belay".to_owned()])));
+
+        kit.update().notes(borrowed_notes.as_ref()).await?;
+        assert_eq!(kit.notes, Some(db::Json(vec!["checked".to_owned()])));
+
+        kit.update().notes(None::<Vec<String>>).await?;
+        let kit = Kit::find(kit.id).await?.expect("the kit");
+        assert_eq!(kit.tags.0, ["belay"]);
         assert_eq!(kit.notes, None);
 
-        // A value already wrapped still fills the column.
-        let kit = Kit::create()
+        // Values already wrapped in `Json` still fill the column by value or by reference...
+        let wrapped = db::Json(vec!["anchor".to_owned()]);
+        let mut kit = Kit::create()
             .tags(db::Json(vec!["anchor".to_owned()]))
             .specs(BTreeMap::new())
+            .notes(Some(&wrapped))
             .await?;
         assert_eq!(kit.tags.0, ["anchor"]);
+        assert_eq!(kit.notes, Some(db::Json(vec!["anchor".to_owned()])));
+
+        kit.update().tags(&wrapped).await?;
+        assert_eq!(kit.tags.0, ["anchor"]);
+
+        update!(kit { notes: None }).await?;
         assert_eq!(kit.notes, None);
         Ok(())
     })
